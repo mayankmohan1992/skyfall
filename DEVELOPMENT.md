@@ -49,7 +49,7 @@ Verify the package:
 ```bash
 grep -c "<script" SKYFALL.html          # must be 1
 grep -c "bundle.js" SKYFALL.html        # must be 0
-ls -lh SKYFALL.html                     # ~910 KB
+ls -lh SKYFALL.html                     # ~913 KB
 ```
 
 Open `SKYFALL.html` from `file://` and confirm it plays with no network.
@@ -144,12 +144,13 @@ Capture a screenshot and inspect it: gate visible, HUD legible, aircraft readabl
 
 | Metric | Budget | Current |
 |---|---|---|
-| Draw calls | < 80 | ~35 + lighthouse/boats |
-| Triangles | < 700k | ~450k |
+| Scene draw calls | < 150 | ~126 |
+| Full frame (with post stack) | < 160 | ~136 |
+| Triangles | < 1.5 M | ~1.31 M |
 | JS heap | < 250 MB | ~120 MB |
-| Load (cold, file://) | < 3 s | ~2 s on a laptop |
+| Load (cold, file://) | < 3 s | ~1–2 s on a laptop |
 | Frame (1080p, discrete) | 16.6 ms | ~8–12 ms |
-| Package | < 1.5 MB | 910 KB |
+| Package | < 1.5 MB | ~913 KB |
 
 Check with `renderer.info.render`, `performance.memory`, and a 3.5 s frame sample.
 

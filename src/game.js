@@ -3,6 +3,7 @@
    storm weather, rain and crash handling.
    ============================================================ */
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import { COURSE, START, WORLD } from './config.js';
 import { clamp, lerp, smoothstep, damp } from './util.js';
 
@@ -54,6 +55,11 @@ export class Game {
     this.lookTarget = new THREE.Vector3();
     this.camPos = new THREE.Vector3();
     this._tmp = new THREE.Vector3();
+    this._up = new THREE.Vector3();
+    this._desired = new THREE.Vector3();
+    this._lookDesired = new THREE.Vector3();
+    this._cockpitLocal = new THREE.Vector3();
+    this._cockpitLook = new THREE.Vector3();
     this._q = new THREE.Quaternion();
 
     this.rings = [];
@@ -73,6 +79,20 @@ export class Game {
   _buildRings() {
     const geo = new THREE.TorusGeometry(19, 1.35, 10, 64);
     const glowGeo = new THREE.CircleGeometry(18.2, 48);
+    // 8 navigation bulbs around the gate, merged once and shared by every ring
+    const bulbParts = [];
+    const bulbGeo = new THREE.SphereGeometry(0.42, 8, 6);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      const b = bulbGeo.clone();
+      b.translate(Math.cos(a) * 19, Math.sin(a) * 19, 0);
+      bulbParts.push(b);
+    }
+    bulbGeo.dispose();
+    const bulbsGeo = BufferGeometryUtils.mergeGeometries(bulbParts, false);
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xbff4ff, toneMapped: false });
+    for (const i of bulbParts) i.dispose();
+
     for (let i = 0; i < COURSE.length; i++) {
       // course rows are [x, z, altitude]
       const [x, z, y0] = COURSE[i];
@@ -93,25 +113,20 @@ export class Game {
       const glow = new THREE.Mesh(glowGeo, glowMat);
       g.add(glow);
 
-      // 8 navigation bulbs around the gate
-      const bulbMat = new THREE.MeshBasicMaterial({ color: 0xbff4ff, toneMapped: false });
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
-        const b = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), bulbMat);
-        b.position.set(Math.cos(a) * 19, Math.sin(a) * 19, 0);
-        g.add(b);
-      }
+      // all eight bulbs in one mesh: 1 draw call instead of 8
+      const bulbs = new THREE.Mesh(bulbsGeo, bulbMat);
+      g.add(bulbs);
 
       // orient the gate perpendicular to the course
       const prev = COURSE[Math.max(0, i - 1)];
       const next = COURSE[Math.min(COURSE.length - 1, i + 1)];
-      const dir = new THREE.Vector3(next[0] - prev[0], 0, next[2] - prev[2]).normalize();
-      if (dir.lengthSq() < 0.01) dir.set(0, 0, -1);
+      const dir = new THREE.Vector3(next[0] - prev[0], 0, next[2] - prev[2]);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1); else dir.normalize();
       const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), dir, new THREE.Vector3(0, 1, 0));
       g.quaternion.setFromRotationMatrix(m);
 
       this.scene.add(g);
-      this.rings.push({ group: g, torus, glow, mat, glowMat, pos: g.position.clone(), dir, state: 'idle', fade: 0, baseY: y });
+      this.rings.push({ group: g, torus, glow, bulbs, mat, glowMat, pos: g.position.clone(), dir, state: 'idle', fade: 0, baseY: y });
     }
   }
 
@@ -215,7 +230,18 @@ export class Game {
     this.raceStarted = true;
     this.nextRing = 0;
     this.crashes = 0;
+    this.shake = 0;
+    this.flash = 0;
+    this.splash.visible = false;
+    this.splashMat.opacity = 0;
     this.flight.reset(START.x, START.y, START.z, START.heading);
+    this._resetRings();
+    this.hud.showHud(true);
+    this.hud.toast('FOLLOW THE GATES', 2600);
+    if (this.audio) this.audio.startEngine();
+  }
+
+  _resetRings() {
     for (const r of this.rings) {
       r.state = 'idle';
       r.fade = 0;
@@ -227,13 +253,31 @@ export class Game {
       r.glowMat.color.setHex(0x2ec8ff);
     }
     this._highlightRing(0);
-    this.hud.showHud(true);
-    this.hud.toast('FOLLOW THE GATES', 2600);
-    if (this.audio) this.audio.startEngine();
   }
 
   restart() {
     this.start();
+  }
+
+  toMenu() {
+    this.state = 'menu';
+    this.raceTime = 0;
+    this.raceStarted = false;
+    this.nextRing = 0;
+    this.crashes = 0;
+    this.shake = 0;
+    this.flash = 0;
+    this.flight.reset(START.x, START.y, START.z, START.heading);
+    this.aircraft.group.position.copy(this.flight.pos);
+    this.aircraft.group.quaternion.copy(this.flight.quat);
+    this.camPos.copy(this.flight.pos).add(new THREE.Vector3(0, 6, 22));
+    this.lookTarget.copy(this.flight.pos);
+    this._resetRings();
+    this.splash.visible = false;
+    this.splashMat.opacity = 0;
+    this.hud.showHud(false);
+    this.hud.showPause(false);
+    if (this.audio) this.audio.setPaused(false);
   }
 
   pause() {
@@ -293,15 +337,15 @@ export class Game {
     const fwd = f.forward(this._tmp);
     this.aircraft.group.visible = this.cameraMode !== 'cockpit';
     if (this.cameraMode === 'cockpit') {
-      const local = new THREE.Vector3(0, 1.3, 0.4);
-      this.camera.position.copy(local.applyQuaternion(f.quat)).add(f.pos);
-      const lookPos = new THREE.Vector3(0, 0.6, -40).applyQuaternion(f.quat).add(f.pos);
+      this._cockpitLocal.set(0, 1.3, 0.4).applyQuaternion(f.quat).add(f.pos);
+      this.camera.position.copy(this._cockpitLocal);
+      this._cockpitLook.set(0, 0.6, -40).applyQuaternion(f.quat).add(f.pos);
       this.camera.up.set(0, 1, 0).applyQuaternion(f.quat);
-      this.camera.lookAt(lookPos);
+      this.camera.lookAt(this._cockpitLook);
       this.camera.fov = lerp(this.camera.fov, 74, 1 - Math.exp(-4 * dt));
     } else {
-      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(f.quat);
-      const desired = f.pos.clone()
+      const up = this._up.set(0, 1, 0).applyQuaternion(f.quat);
+      const desired = this._desired.copy(f.pos)
         .addScaledVector(fwd, -13.5)
         .addScaledVector(up, 4.2);
       const k = 1 - Math.exp(-5.2 * dt);
@@ -310,7 +354,7 @@ export class Game {
       const g = this.terrain.heightAt(this.camPos.x, this.camPos.z);
       this.camPos.y = Math.max(this.camPos.y, Math.max(3.5, g + 2.5));
 
-      const lookDesired = f.pos.clone().addScaledVector(fwd, 32).addScaledVector(up, 1.6);
+      const lookDesired = this._lookDesired.copy(f.pos).addScaledVector(fwd, 32).addScaledVector(up, 1.6);
       this.lookTarget.lerp(lookDesired, 1 - Math.exp(-9 * dt));
       this.camera.position.copy(this.camPos);
       this.camera.up.set(0, 1, 0).lerp(up, 0.35).normalize();
@@ -334,10 +378,6 @@ export class Game {
     r.fade = 0;
     r.mat.opacity = 1;
     this.audio && this.audio.chime(i, this.rings.length);
-    if (!this.raceStarted) {
-      this.raceStarted = true;
-      this.raceTime = 0;
-    }
     this.nextRing = i + 1;
     this.hud.ringCollected(i + 1, this.rings.length);
     if (i + 1 >= this.rings.length) {

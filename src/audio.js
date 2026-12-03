@@ -176,7 +176,7 @@ export class AudioSystem {
     this.paused = p;
     if (!this.ready) return;
     const t = this.ctx.currentTime;
-    this.master.gain.setTargetAtTime(p ? 0 : 0.55, t, 0.2);
+    this.master.gain.setTargetAtTime(p || this.muted ? 0 : 0.55, t, 0.2);
     if (p) {
       this.engineGain.gain.setTargetAtTime(0.0, t, 0.2);
       this.windGain.gain.setTargetAtTime(0.0, t, 0.2);
@@ -185,7 +185,7 @@ export class AudioSystem {
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.ready) this.master.gain.value = this.muted ? 0 : 0.55;
+    if (this.ready) this.master.gain.value = (this.muted || this.paused) ? 0 : 0.55;
     return this.muted;
   }
 }

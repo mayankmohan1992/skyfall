@@ -48,7 +48,7 @@ main.js
 8. Post-processing chain and input bindings.
 9. Loading overlay removed, loop starts.
 
-Terrain generation is the long pole (roughly 0.7–1.5 s on a laptop). It runs synchronously before the first frame; the loading overlay covers it.
+Terrain generation is the long pole (roughly 0.7–1.5 s on a laptop). It runs synchronously before the first frame; `main.js` yields one frame first so the loading overlay can paint, and the overlay is removed only after the first render.
 
 ## 4. Frame loop
 
@@ -181,10 +181,11 @@ The clamp exists because the analytic sky's sun disc can reach very large values
 
 ## 15. Performance model
 
-- Draw calls are dominated by the lighthouse/boats (tens), not the world (2 terrain/ocean + 4 vegetation + 3 birds + 1 rocks).
+- Draw calls are dominated by the 14 gate rings (42: torus + glow + merged bulbs), the aircraft (~35), the lighthouse (~10) and the three boats (12), not the world (2 terrain/ocean + 4 vegetation + 3 birds + 1 rocks).
+- Triangles are dominated by the vegetation: palms ~440k, forest ~338k, terrain 295k, ocean 180k — about 1.31M total.
 - Terrain normals/AO are baked; nothing is recomputed per frame.
 - The camera and scatter updates are O(instances) but only birds and boats do per-frame matrix writes.
-- Adaptive quality samples the first 3.5 s: below 42 fps it drops pixel ratio to 1.0; below 30 fps it disables bloom.
+- Adaptive quality samples the first 3.5 s of unclamped frame time: below 42 fps it drops pixel ratio to 1.0; below 30 fps it disables bloom.
 - The HUD runs at 20 Hz, the minimap every third HUD tick.
 
 ## 16. QA hooks

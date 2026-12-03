@@ -8,7 +8,7 @@ import { clamp, lerp, mulberry32, Noise, smoothstep } from './util.js';
 
 /* ---------- palm geometry ---------- */
 function palmTrunkGeometry() {
-  const geo = new THREE.CylinderGeometry(0.34, 0.62, 10, 6, 8, false);
+  const geo = new THREE.CylinderGeometry(0.34, 0.62, 10, 5, 6, false);
   geo.translate(0, 5, 0);
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
@@ -22,13 +22,15 @@ function palmTrunkGeometry() {
 }
 
 function frondGeometry(len = 4.4, wid = 1.05) {
-  const seg = 7;
+  const seg = 5;
   const g = new THREE.PlaneGeometry(wid, len, 1, seg);
   g.translate(0, len / 2, 0);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i);
-    const t = y / len;
+    // clamp: floating point can leave the first row a hair below 0, and
+    // Math.pow(negative, 2.1) is NaN — which poisoned the merged crown.
+    const t = clamp(y / len, 0, 1);
     // taper to a point and droop away from the crown
     p.setX(i, p.getX(i) * (1 - t * 0.9));
     p.setZ(i, -Math.pow(t, 2.1) * len * 0.42);
@@ -179,9 +181,11 @@ export class Scatter {
     const trunkGeo = new THREE.CylinderGeometry(0.28, 0.55, 5.2, 5);
     trunkGeo.translate(0, 2.6, 0);
     const blobs = [];
-    const offs = [[0, 6.4, 0, 2.5], [1.1, 5.7, 0.5, 1.7], [-1.0, 5.9, -0.4, 1.5], [0.2, 7.4, -0.8, 1.2]];
-    for (const [x, y, z, r] of offs) {
-      const g = new THREE.IcosahedronGeometry(r, 1);
+    // the two larger masses keep their round silhouette; the small fillers are
+    // low-poly because flat shading hides the facets at their size
+    const offs = [[0, 6.4, 0, 2.5, 1], [1.1, 5.7, 0.5, 1.7, 0], [-1.0, 5.9, -0.4, 1.5, 0], [0.2, 7.4, -0.8, 1.2, 0]];
+    for (const [x, y, z, r, detail] of offs) {
+      const g = new THREE.IcosahedronGeometry(r, detail);
       const p = g.attributes.position;
       const nn = new Noise(13);
       for (let i = 0; i < p.count; i++) {
@@ -201,7 +205,8 @@ export class Scatter {
 
     // clustered stands rather than an even sprinkle
     const centers = [];
-    while (centers.length < 210) {
+    let centerGuard = 0;
+    while (centers.length < 210 && centerGuard++ < 20000) {
       const x = (rand() * 2 - 1) * 3500;
       const z = (rand() * 2 - 1) * 3500;
       const h = this.terrain.heightAt(x, z);
@@ -276,6 +281,13 @@ export class Scatter {
 
   _birds(rand) {
     this.birds = [];
+    this._birdPos = new THREE.Vector3();
+    this._birdScale = new THREE.Vector3();
+    this._birdMat = new THREE.Matrix4();
+    this._birdMatL = new THREE.Matrix4();
+    this._birdMatR = new THREE.Matrix4();
+    this._birdQuat = new THREE.Quaternion();
+    this._birdEuler = new THREE.Euler();
     const bodyGeo = new THREE.ConeGeometry(0.28, 1.5, 5);
     bodyGeo.rotateX(-Math.PI / 2);
     const wingGeo = new THREE.PlaneGeometry(1.6, 0.55, 1, 1);
@@ -328,16 +340,25 @@ export class Scatter {
     islet.position.y = rockTop - 39;
     g.add(islet);
 
-    // boulders scattered at the waterline
+    // boulders scattered at the waterline (merged into one draw call)
+    const boulderParts = [];
+    const boulderMatrix = new THREE.Matrix4();
+    const boulderQuat = new THREE.Quaternion();
     for (let i = 0; i < 9; i++) {
       const a = (i / 9) * 6.283 + 0.3;
       const r = 21 + (i % 3) * 5;
-      const b = new THREE.Mesh(new THREE.IcosahedronGeometry(2.4 + (i % 4) * 1.3, 1), stone);
-      b.position.set(Math.cos(a) * r, -1.5 + (i % 3) * 0.7, Math.sin(a) * r);
-      b.rotation.set(i, i * 2, i * 3);
-      b.scale.y = 0.7;
-      g.add(b);
+      const bGeo = new THREE.IcosahedronGeometry(2.4 + (i % 4) * 1.3, 1);
+      boulderQuat.setFromEuler(new THREE.Euler(i, i * 2, i * 3));
+      boulderMatrix.compose(
+        new THREE.Vector3(Math.cos(a) * r, -1.5 + (i % 3) * 0.7, Math.sin(a) * r),
+        boulderQuat,
+        new THREE.Vector3(1, 0.7, 1)
+      );
+      bGeo.applyMatrix4(boulderMatrix);
+      boulderParts.push(bGeo);
     }
+    const boulders = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(boulderParts, false), stone);
+    g.add(boulders);
 
     // thin foam collar at the waterline
     const foamTex = makeRingTexture();
@@ -441,9 +462,11 @@ export class Scatter {
     this.time = elapsed;
     if (this._windUniform) this._windUniform.value = elapsed;
     if (this.birds) {
-      const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion();
-      const e = new THREE.Euler();
+      const m = this._birdMat;
+      const q = this._birdQuat;
+      const e = this._birdEuler;
+      const bp = this._birdPos;
+      const bs = this._birdScale;
       for (let i = 0; i < this.birds.length; i++) {
         const b = this.birds[i];
         const a = elapsed * b.speed + b.phase;
@@ -455,18 +478,20 @@ export class Scatter {
         e.set(0, heading, bank);
         q.setFromEuler(e);
         const s = b.scale;
-        m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s, s));
+        bp.set(x, y, z);
+        bs.set(s, s, s);
+        m.compose(bp, q, bs);
         this.birdBody.setMatrixAt(i, m);
         const flap = Math.sin(elapsed * b.flap + b.phase) * 0.55;
         e.set(0, heading, bank + flap);
         q.setFromEuler(e);
-        const left = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s, s));
-        this.birdWingL.setMatrixAt(i, left);
+        this._birdMatL.compose(bp, q, bs);
+        this.birdWingL.setMatrixAt(i, this._birdMatL);
         e.set(0, heading, bank - flap);
         e.y += Math.PI;
         q.setFromEuler(e);
-        const right = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s, s));
-        this.birdWingR.setMatrixAt(i, right);
+        this._birdMatR.compose(bp, q, bs);
+        this.birdWingR.setMatrixAt(i, this._birdMatR);
       }
       this.birdBody.instanceMatrix.needsUpdate = true;
       this.birdWingL.instanceMatrix.needsUpdate = true;

@@ -3,7 +3,7 @@
    lift-limited pitch, stall, wind, ground contact.
    ============================================================ */
 import * as THREE from 'three';
-import { clamp, lerp, damp, smoothstep } from './util.js';
+import { clamp, damp, smoothstep } from './util.js';
 
 const LOCAL_X = new THREE.Vector3(1, 0, 0);
 const LOCAL_Y = new THREE.Vector3(0, 1, 0);
@@ -28,6 +28,8 @@ export class FlightModel {
     this.time = 0;
     this.rate = new THREE.Vector3();
     this._v = new THREE.Vector3();
+    this._up = new THREE.Vector3();
+    this._right = new THREE.Vector3();
     this._q = new THREE.Quaternion();
   }
 
@@ -52,8 +54,8 @@ export class FlightModel {
   update(dt, input, weather) {
     this.time += dt;
     const fwd = this.forward(this._v);
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.quat);
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.quat);
+    const up = this._up.set(0, 1, 0).applyQuaternion(this.quat);
+    const right = this._right.set(1, 0, 0).applyQuaternion(this.quat);
 
     // bank angle: positive = right wing down
     this.bank = Math.atan2(-right.y, up.y);
@@ -80,7 +82,6 @@ export class FlightModel {
 
     // gentle wing-level assist when hands off
     if (Math.abs(input.roll) < 0.01) {
-      this.quat.premultiply(this._q.setFromAxisAngle(WORLD_Y, 0));
       const corr = clamp(-this.bank * 0.12, -0.18, 0.18) * dt;
       this.quat.multiply(this._q.setFromAxisAngle(LOCAL_Z, -corr));
     }

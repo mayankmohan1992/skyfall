@@ -20,6 +20,16 @@ export class SkySystem {
     this.fogColor = new THREE.Color(0.62, 0.70, 0.78);
     this.ambSky = new THREE.Color(0.30, 0.42, 0.58);
     this.ambGround = new THREE.Color(0.16, 0.14, 0.11);
+    // scratch colours for the per-frame storm blend (avoid allocating in setSun)
+    this._cStormSun = new THREE.Color(0.65, 0.68, 0.72);
+    this._cHorizonWarm = new THREE.Color(0.92, 0.66, 0.46);
+    this._cHorizonCool = new THREE.Color(0.60, 0.68, 0.78);
+    this._cStormFog = new THREE.Color(0.42, 0.45, 0.49);
+    this._cAmbLow = new THREE.Color(0.20, 0.31, 0.46);
+    this._cAmbHigh = new THREE.Color(0.55, 0.62, 0.72);
+    this._cStormAmb = new THREE.Color(0.30, 0.33, 0.37);
+    this._cAmbGround = new THREE.Color(0.12, 0.11, 0.09);
+    this._glowOffset = new THREE.Vector3();
 
     this.sky = new Sky();
     this.sky.scale.setScalar(14000);
@@ -39,7 +49,7 @@ export class SkySystem {
 
     this._buildClouds();
     this._buildSunGlow();
-    this.setSun(this.elevation, this.azimuth, 0);
+    this.setSun(this.elevation, this.azimuth, 0, false);
     this.refreshEnvironment();
   }
 
@@ -115,7 +125,7 @@ export class SkySystem {
     const tex = makeRadialTexture(256, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
     this.glow = new THREE.Sprite(new THREE.SpriteMaterial({
       map: tex, color: new THREE.Color(1.0, 0.72, 0.42),
-      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
+      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true,
       transparent: true, opacity: 0.85, fog: false,
     }));
     this.glow.scale.setScalar(760);
@@ -124,7 +134,7 @@ export class SkySystem {
 
     this.glowWide = new THREE.Sprite(new THREE.SpriteMaterial({
       map: tex, color: new THREE.Color(1.0, 0.5, 0.25),
-      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
+      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true,
       transparent: true, opacity: 0.22, fog: false,
     }));
     this.glowWide.scale.setScalar(4200);
@@ -149,22 +159,20 @@ export class SkySystem {
     u.time.value = this.elapsed || 0;
 
     this.sunColor.copy(sunColorForElevation(elevation));
-    if (storm > 0.01) this.sunColor.lerp(new THREE.Color(0.65, 0.68, 0.72), storm * 0.75);
+    if (storm > 0.01) this.sunColor.lerp(this._cStormSun, storm * 0.75);
 
     // fog/ambient palette keyed off elevation and weather
-    const horizonWarm = new THREE.Color(0.92, 0.66, 0.46);
-    const horizonCool = new THREE.Color(0.60, 0.68, 0.78);
     const t = smoothstep(2, 22, elevation);
-    this.fogColor.copy(horizonWarm).lerp(horizonCool, t);
-    if (storm > 0.01) this.fogColor.lerp(new THREE.Color(0.42, 0.45, 0.49), storm * 0.8);
-    this.ambSky.copy(new THREE.Color(0.20, 0.31, 0.46)).lerp(new THREE.Color(0.55, 0.62, 0.72), t);
-    if (storm > 0.01) this.ambSky.lerp(new THREE.Color(0.30, 0.33, 0.37), storm * 0.8);
-    this.ambGround.copy(new THREE.Color(0.12, 0.11, 0.09));
+    this.fogColor.copy(this._cHorizonWarm).lerp(this._cHorizonCool, t);
+    if (storm > 0.01) this.fogColor.lerp(this._cStormFog, storm * 0.8);
+    this.ambSky.copy(this._cAmbLow).lerp(this._cAmbHigh, t);
+    if (storm > 0.01) this.ambSky.lerp(this._cStormAmb, storm * 0.8);
+    this.ambGround.copy(this._cAmbGround);
 
-    // sprites live on the sun bearing
-    const p = this.sunDir.clone().multiplyScalar(9000);
+    // sprites live on the sun bearing; update() keeps them centred on the camera
+    const p = this._glowOffset.copy(this.sunDir).multiplyScalar(9000);
     this.glow.position.copy(p);
-    this.glowWide.position.copy(p.clone().multiplyScalar(0.98));
+    this.glowWide.position.copy(p).multiplyScalar(0.98);
     this.glow.material.opacity = 0.20 * (1 - storm * 0.85);
     this.glowWide.material.opacity = 0.05 * (1 - storm * 0.9);
 
@@ -202,5 +210,10 @@ export class SkySystem {
     // keep the dome and sky centred on the viewer so they never clip
     this.clouds.position.copy(camera.position);
     this.sky.position.copy(camera.position);
+    // the sun sprites must ride with the camera too, or they parallax away
+    // from the analytic sun disc as the aircraft crosses the archipelago
+    this._glowOffset.copy(camera.position).addScaledVector(this.sunDir, 9000);
+    this.glow.position.copy(this._glowOffset);
+    this.glowWide.position.copy(this._glowOffset).addScaledVector(this.sunDir, -180);
   }
 }

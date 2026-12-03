@@ -208,7 +208,10 @@ export class Aircraft {
     this.ailerons[1].rotation.z = -roll * 0.45;
     this.elevator.rotation.x = pitch * 0.35;
     this.rudder.rotation.y = -yaw * 0.4;
-    this.prop.rotation.z += 0.9 + this.controls.throttle * 2.4;
+    // frame-rate independent prop spin (dtTime is elapsed seconds)
+    const dt = Math.max(0, Math.min(0.1, dtTime - (this._lastTime ?? dtTime)));
+    this._lastTime = dtTime;
+    this.prop.rotation.z += (55 + this.controls.throttle * 150) * dt;
     this.propDisc.rotation.z = this.prop.rotation.z;
     this.propDisc.material.opacity = 0.22 + this.controls.throttle * 0.5;
     const t = dtTime % 1.4;

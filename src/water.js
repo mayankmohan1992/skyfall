@@ -7,7 +7,6 @@ import { WORLD } from './config.js';
 
 const WAVES = /* glsl */`
   // dir.xy (xz), amplitude, wavelength, speed, phase
-  const int NW = 5;
   vec4 W0 = vec4( 0.86,  0.51, 1.35, 235.0);
   vec4 W1 = vec4( 0.94, -0.34, 0.70, 121.0);
   vec4 W2 = vec4( 0.62,  0.78, 0.34,  64.0);
@@ -23,6 +22,8 @@ const WAVES = /* glsl */`
 export class Ocean {
   constructor(detailTex, depthTex, terrain) {
     this.terrain = terrain;
+    this._skyTopClear = new THREE.Color(0.10, 0.24, 0.48);
+    this._skyTopStorm = new THREE.Color(0.42, 0.52, 0.62);
     const geo = new THREE.PlaneGeometry(16000, 16000, 300, 300);
     geo.rotateX(-Math.PI / 2);
 
@@ -161,9 +162,6 @@ export class Ocean {
           vec3 foamCol = S(vec3(0.93, 0.96, 0.97)) * (uSunColor * 0.55 + 0.55);
           col = mix(col, foamCol, foam * 0.9);
 
-          // crash whitewater fades quickly with depth
-          col = mix(col, water * 0.9 + foamCol * 0.35, smoothstep(24.0, 48.0, depth) * 0.0);
-
           // atmospheric haze, dense toward the horizon
           float f = 1.0 - exp(-pow(dist * uFogDensity, 1.6));
           f = clamp(f, 0.0, 0.985);
@@ -192,6 +190,6 @@ export class Ocean {
     u.uFogDensity.value = fogDensity;
     u.uStorm.value = storm;
     u.uCamY.value = camY;
-    u.uSkyTop.value.setRGB(0.10, 0.24, 0.48).lerp(new THREE.Color(0.42, 0.52, 0.62), storm * 0.8);
+    u.uSkyTop.value.copy(this._skyTopClear).lerp(this._skyTopStorm, storm * 0.8);
   }
 }

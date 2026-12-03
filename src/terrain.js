@@ -97,7 +97,7 @@ export class Terrain {
   _buildMesh() {
     const positions = new Float32Array(N * N * 3);
     const uvs = new Float32Array(N * N * 2);
-    const aos = new Float32Array(N * N);
+    const aos = new Float32Array(N * N).fill(1);
     const h = this.heights;
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
@@ -110,22 +110,32 @@ export class Terrain {
       }
     }
     // cheap baked AO: compare each vertex to rings of neighbours
+    // distances are constant per ring, so precompute them instead of Math.hypot
+    const aoRings = [2, 5, 11].map(r => ({
+      r,
+      axis: r * STEP,
+      diag: r * Math.SQRT2 * STEP,
+    }));
+    const aoOffsets = [
+      [1, 0, false], [-1, 0, false], [0, 1, false], [0, -1, false],
+      [1, 1, true], [-1, 1, true], [1, -1, true], [-1, -1, true],
+    ];
     for (let j = 1; j < N - 1; j++) {
       for (let i = 1; i < N - 1; i++) {
         const idx = j * N + i;
         const y = h[idx];
-        let occ = 0, wsum = 0;
-        for (const r of [2, 5, 11]) {
-          for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, r], [r, -r], [-r, -r]]) {
-            const nx = clamp(i + dx, 0, N - 1) | 0;
-            const nz = clamp(j + dz, 0, N - 1) | 0;
-            const dy = h[nz * N + nx] - y;
-            const dist = Math.hypot(dx, dz) * STEP;
-            occ += Math.max(0, dy) / dist;
-            wsum += 1;
+        let occ = 0;
+        for (const ring of aoRings) {
+          for (const [sx, sz, diag] of aoOffsets) {
+            const nx = i + sx * ring.r;
+            const nz = j + sz * ring.r;
+            const cx = nx < 0 ? 0 : (nx >= N ? N - 1 : nx);
+            const cz = nz < 0 ? 0 : (nz >= N ? N - 1 : nz);
+            const dy = h[cz * N + cx] - y;
+            occ += Math.max(0, dy) / (diag ? ring.diag : ring.axis);
           }
         }
-        const ao = clamp(1 - (occ / wsum) * 0.55, 0.32, 1);
+        const ao = clamp(1 - (occ / 24) * 0.55, 0.32, 1);
         aos[idx] = ao;
       }
     }

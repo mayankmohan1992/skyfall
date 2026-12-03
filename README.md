@@ -6,7 +6,7 @@
 
 [![SKYFALL — flying the first gate over the archipelago](docs/screenshot.jpg)](https://mayankmohan1992.github.io/skyfall/)
 
-No models. No image textures. No audio files. Three.js r187, ~2,000 lines of JavaScript, and one 910 KB HTML file.
+No models. No image textures. No audio files. Three.js r187, ~3,500 lines of JavaScript, and one 913 KB HTML file.
 
 ## The run
 

@@ -30,12 +30,14 @@ const CSS = `
 #bestBox .v{color:var(--amber)}
 
 #compassWrap{position:absolute;top:16px;left:50%;transform:translateX(-50%);width:min(520px,46vw);height:44px;overflow:hidden;
+  background:linear-gradient(180deg,rgba(7,14,18,.62),rgba(4,10,13,.26));
+  border-top:1px solid rgba(150,220,235,.10);
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent)}
 #compass{position:absolute;top:0;left:50%;height:100%;will-change:transform}
 #compass .t{position:absolute;top:26px;width:1px;background:rgba(190,235,245,.45)}
 #compass .t.maj{top:20px;height:16px;background:rgba(225,248,252,.8)}
 #compass .l{position:absolute;top:0;transform:translateX(-50%);font-size:9px;letter-spacing:.14em;color:rgba(180,215,225,.85)}
-#compass .l.card{color:var(--ink);font-size:11px}
+#compass .l.cardinal{color:var(--ink);font-size:11px}
 #compass .needle{position:absolute;left:50%;top:34px;width:0;height:0;transform:translateX(-50%);
   border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:7px solid var(--amber)}
 #hdgNum{position:absolute;left:50%;top:3px;transform:translateX(-50%);font-size:10px;letter-spacing:.18em;color:var(--amber)}
@@ -251,13 +253,25 @@ export class HUD {
       </div>
     `;
     document.body.appendChild(this.root);
-    this.$ = (id) => this.root.querySelector('#' + id);
+    // memoise lookups: updateFlight calls $() dozens of times per tick
+    const cache = new Map();
+    this.$ = (id) => {
+      let el = cache.get(id);
+      if (!el) { el = this.root.querySelector('#' + id); if (el) cache.set(id, el); }
+      return el;
+    };
 
     this.game = null;
     this._buildCompass();
     this._bind();
     this._toastTimer = 0;
     this._flash = 0;
+    this._flashShown = -1;
+    this._fwd = new THREE.Vector3();
+    this._proj = new THREE.Vector3();
+    this._markerChev = this.root.querySelector('#marker .chev');
+    this._markerD = this.root.querySelector('#marker .d');
+    this._mmCtx = null;
   }
 
   setGame(game) {
@@ -279,9 +293,7 @@ export class HUD {
       this.game.start();
     });
     this.$('btnQuit').addEventListener('click', () => {
-      this.showPause(false);
-      this.showHud(false);
-      this.game.state = 'menu';
+      this.game.toMenu();
       this.$('menu').classList.remove('hidden');
     });
     this.$('btnAgain').addEventListener('click', () => {
@@ -290,8 +302,7 @@ export class HUD {
     });
     this.$('btnMenu').addEventListener('click', () => {
       this.$('finish').classList.add('hidden');
-      this.game.state = 'menu';
-      this.showHud(false);
+      this.game.toMenu();
       this.$('menu').classList.remove('hidden');
     });
 
@@ -343,7 +354,7 @@ export class HUD {
       if (deg % 45 === 0) {
         const l = document.createElement('div');
         const norm = ((deg % 360) + 360) % 360;
-        l.className = 'l' + (norm % 90 === 0 ? ' card' : '');
+        l.className = 'l' + (norm % 90 === 0 ? ' cardinal' : '');
         l.style.left = '50%';
         l.textContent = COMPASS_LABELS[norm] ?? String(norm).padStart(3, '0');
         l.dataset.deg = deg;
@@ -391,9 +402,9 @@ export class HUD {
       }
     }
     c.putImageData(img, 0, 0);
-    // shallow water halo
-    c.globalAlpha = 0.35;
     this._mmBase = off;
+    // paint once now so the panel is never blank before the first HUD tick
+    this._drawMinimap();
   }
 
   setCameraUI(mode) {
@@ -439,6 +450,8 @@ export class HUD {
   }
 
   setFlash(v) {
+    if (Math.abs(v - this._flashShown) < 0.002) return;
+    this._flashShown = v;
     this.$('flash').style.opacity = v.toFixed(3);
   }
 
@@ -446,10 +459,12 @@ export class HUD {
     if (!res || !this.game) return;
     const f = this.game.flight;
     const kmh = Math.round(f.speed * 3.6);
-    this.$('spdV').innerHTML = `${kmh}<small>KM/H</small>`;
+    const spdEl = this.$('spdV');
+    if (spdEl.firstChild) spdEl.firstChild.nodeValue = String(kmh);
     this.$('spdBar').style.width = `${clamp(kmh / 550, 0, 1) * 100}%`;
     const alt = Math.max(0, Math.round(f.pos.y));
-    this.$('altV').innerHTML = `${alt.toLocaleString('en-US')}<small>M</small>`;
+    const altEl = this.$('altV');
+    if (altEl.firstChild) altEl.firstChild.nodeValue = alt.toLocaleString('en-US');
     this.$('altBar').style.width = `${clamp(alt / 1200, 0, 1) * 100}%`;
     this.$('thrBar').style.width = `${Math.round(f.throttle * 100)}%`;
     this.$('thrV').textContent = `${Math.round(f.throttle * 100)}%`;
@@ -460,7 +475,7 @@ export class HUD {
     this.$('bestV').textContent = fmtTime(this.game.bestTime);
 
     // compass
-    const fwd = f.forward(new THREE.Vector3());
+    const fwd = f.forward(this._fwd);
     let hdg = Math.atan2(fwd.x, -fwd.z) * 180 / Math.PI;
     if (hdg < 0) hdg += 360;
     const scale = this.compassScale;
@@ -479,7 +494,7 @@ export class HUD {
     const warn = this.$('warn');
     let w = null, s = '';
     if (f.stall > 0.25 && f.speed < 46) { w = 'STALL'; s = 'NOSE DOWN · ADD POWER'; }
-    else if (alt < 60 && f.forward(new THREE.Vector3()).y < -0.05) { w = 'PULL UP'; s = 'TERRAIN PROXIMITY'; }
+    else if (alt < 60 && fwd.y < -0.05) { w = 'PULL UP'; s = 'TERRAIN PROXIMITY'; }
     if (w) {
       if (this.$('warnT').textContent !== w) this.$('warnT').textContent = w;
       this.$('warnS').textContent = s;
@@ -489,7 +504,7 @@ export class HUD {
     // gate marker projection
     const marker = this.$('marker');
     if (nextRing) {
-      const p = nextRing.pos.clone().project(this.game.camera);
+      const p = this._proj.copy(nextRing.pos).project(this.game.camera);
       const behind = p.z > 1;
       let sx = (p.x * 0.5 + 0.5) * innerWidth;
       let sy = (-p.y * 0.5 + 0.5) * innerHeight;
@@ -505,14 +520,14 @@ export class HUD {
         const r = Math.min(rx, ry);
         sx = cx + Math.cos(ang) * r;
         sy = cy + Math.sin(ang) * r;
-        marker.querySelector('.chev').style.transform = `rotate(${ang + Math.PI / 4}rad)`;
+        this._markerChev.style.transform = `rotate(${ang + Math.PI / 4}rad)`;
       }
       marker.style.left = sx + 'px';
       marker.style.top = sy + 'px';
       marker.classList.toggle('edge', edge);
       marker.style.opacity = 1;
       const dist = this.game.flight.pos.distanceTo(nextRing.pos);
-      marker.querySelector('.d').textContent = `${Math.round(dist)} M`;
+      this._markerD.textContent = `${Math.round(dist)} M`;
     } else {
       marker.style.opacity = 0;
     }
@@ -528,7 +543,7 @@ export class HUD {
   _drawMinimap() {
     const cv = this.$('minimap');
     if (!cv || !this._mmBase) return;
-    const c = cv.getContext('2d');
+    const c = this._mmCtx || (this._mmCtx = cv.getContext('2d'));
     const S = cv.width;
     c.clearRect(0, 0, S, S);
     c.drawImage(this._mmBase, 0, 0, S, S);
@@ -550,15 +565,13 @@ export class HUD {
       }
     }
     // lighthouse
-    if (g.scatter) {
-      const [lx, ly] = toMap(1380, 980);
-      c.fillStyle = '#ffdcaa';
-      c.fillRect(lx - 2, ly - 2, 4, 4);
-    }
+    const [lx, ly] = toMap(1380, 980);
+    c.fillStyle = '#ffdcaa';
+    c.fillRect(lx - 2, ly - 2, 4, 4);
     // aircraft
     const f = g.flight;
     const [px, py] = toMap(f.pos.x, f.pos.z);
-    const fwd = f.forward(new THREE.Vector3());
+    const fwd = f.forward(this._fwd);
     const ang = Math.atan2(fwd.x, -fwd.z);
     c.save();
     c.translate(px, py);
