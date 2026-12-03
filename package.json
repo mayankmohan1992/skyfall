@@ -1,0 +1,38 @@
+{
+  "name": "skyfall",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A procedural island flight trial built with three.js — no models, textures or audio files.",
+  "homepage": "https://mayankmohan1992.github.io/skyfall/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mayankmohan1992/skyfall.git"
+  },
+  "author": "Mayank Mohan",
+  "license": "MIT",
+  "keywords": [
+    "threejs",
+    "webgl",
+    "game",
+    "procedural",
+    "flight-simulator",
+    "generative",
+    "no-assets"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "build:dev": "node build.mjs --dev",
+    "pack": "node build.mjs && node pack.mjs",
+    "serve": "python -m http.server 8123"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,0 +1,10 @@
+html,body{margin:0;height:100%;background:#0a0d10;overflow:hidden;
+  font-family:"Bahnschrift","DIN Alternate","Segoe UI",system-ui,sans-serif;color:#dff2f7}
+#c{display:block;width:100vw;height:100vh;outline:none}
+#loading{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 45%,#0d1a20,#05090b 70%);z-index:50;transition:opacity .5s}
+.l-inner{text-align:center;width:min(420px,72vw)}
+.l-mark{font-size:34px;letter-spacing:.46em;font-weight:300;margin-bottom:26px;color:#eafaff}
+.l-bar{height:1px;background:rgba(140,220,240,.18);position:relative;overflow:hidden}
+.l-bar i{position:absolute;top:0;left:-40%;width:40%;height:1px;background:#ffb24a;animation:load 1.4s ease-in-out infinite}
+.l-txt{margin-top:16px;font-size:9px;letter-spacing:.34em;color:#7f9aa3}
+@keyframes load{0%{left:-40%}100%{left:100%}}

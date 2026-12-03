@@ -1,0 +1,12 @@
+node_modules/
+dist/
+bundle.js
+bundle.js.map
+*.log
+.DS_Store
+Thumbs.db
+
+# QA captures
+_*.png
+_*.jpg
+screenshot.png
